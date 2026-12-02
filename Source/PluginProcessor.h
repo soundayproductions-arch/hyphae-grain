@@ -145,6 +145,7 @@ public:
     }
     juce::StringArray findVst3Instruments() const;   // .vst3 files in the standard folders (no scan)
     juce::AudioProcessorEditor* createInstrumentEditor (int slot);   // guarded; nullptr if it fails
+    juce::String getInstrumentActivity (int slot) const;
     static juce::File getInstrumentLogFile();
 
     static constexpr int tableSize = 2048;
@@ -228,6 +229,8 @@ private:
         juce::PluginDescription desc;
         juce::String status;
         std::atomic<bool> crashed { false }, firstBlockOk { false }, firstBlockLogged { false }, crashLogged { false };
+        std::atomic<int> notesSent { 0 }, lastNote { -1 }, notesLogged { 0 };
+        std::atomic<float> outPeak { 0.0f };
     };
     std::array<InstrumentSlot, 2> slots;
     juce::AudioPluginFormatManager formatManager;
@@ -236,6 +239,7 @@ private:
     std::shared_ptr<std::atomic<bool>> alive { std::make_shared<std::atomic<bool>> (true) };
     std::atomic<float>* pInstLevel[2] {};
     std::atomic<float>* pInstGate = nullptr;
+    std::atomic<float>* pOtherMute = nullptr;
     void instrumentNoteOn (int slot, int note, int vel);
     void instrumentNoteOff (int slot, int note);
     void renderInstruments (int numSamples);

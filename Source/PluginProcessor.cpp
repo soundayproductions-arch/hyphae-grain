@@ -266,6 +266,7 @@ AudioProcessorValueTreeState::ParameterLayout HyphaeGrainProcessor::createLayout
     p.push_back (floatParam ("inst1Level", "Plant instrument volume", 0.0f, 1.0f, 0.01f, 0.8f, pct0));
     p.push_back (floatParam ("inst2Level", "Light instrument volume", 0.0f, 1.0f, 0.01f, 0.8f, pct0));
     p.push_back (boolParam ("instGate", "Instruments follow iso gate", true));
+    p.push_back (boolParam ("otherMute", "Mute other MIDI channels", true));
     p.push_back (floatParam ("bendRange", "Light bend range", 0.0f, 12.0f, 0.5f, 2.0f,
                              [] (float v) { return "+/-" + String (v, 1) + " st"; }));
     p.push_back (std::make_unique<AudioParameterInt> (ParameterID { "lightCh", 1 }, "Light MIDI channel", 1, 16, 2));
@@ -352,6 +353,7 @@ HyphaeGrainProcessor::HyphaeGrainProcessor()
         bioParams[(size_t) i] = apvts.getParameter (bioTable[i].id);
 
     pInstGate = apvts.getRawParameterValue ("instGate");
+    pOtherMute = apvts.getRawParameterValue ("otherMute");
     formatManager.addFormat (new VST3PluginFormat());
 
     buildWavetables();
@@ -878,6 +880,8 @@ void HyphaeGrainProcessor::handleMidi (int src, uint8 b0, uint8 b1, uint8 b2)
         const int slot = slotFor (src, ch);
         if (slot >= 0) instrumentNoteOn (slot, b1, b2);      // hosted instrument gets every sensor note
         if (slot >= 0 && *pChNotes[slot] < 0.5f)             // sensor set to CC only
+            return;
+        if (slot < 0 && src == 0 && *pOtherMute > 0.5f)      // channel that is neither plant nor light
             return;
         noteOn (id, b1, (float) b2 / 127.0f);
     }
@@ -1487,6 +1491,17 @@ void HyphaeGrainProcessor::unloadInstrument (int slot)
     }
 }
 
+juce::String HyphaeGrainProcessor::getInstrumentActivity (int slot) const
+{
+    auto& s = const_cast<InstrumentSlot&> (slots[(size_t) slot]);
+    const int ns = s.notesSent.load();
+    const float pk = s.outPeak.exchange (0.0f);
+    String t = "Notes sent: " + String (ns);
+    if (ns > 0) t << " (last " << MidiMessage::getMidiNoteName (s.lastNote.load(), true, true, 3) << ")";
+    t << "  |  Sound out: " << (pk > 0.0005f ? String ("yes") : String ("silent"));
+    return t;
+}
+
 juce::String HyphaeGrainProcessor::getInstrumentName (int slot) const
 {
     const auto& s = slots[(size_t) slot];
@@ -1506,6 +1521,8 @@ void HyphaeGrainProcessor::instrumentNoteOn (int slot, int note, int vel)
         const int out = jlimit (0, 127, tones[t]);
         s.midi.addEvent (MidiMessage::noteOn (1, out, (uint8) jlimit (1, 127, vel)), midiPos);
         s.held[(size_t) note][(size_t) k++] = out;
+        ++s.notesSent;
+        s.lastNote = out;
     }
     s.heldCount[(size_t) note] = k;
 }
@@ -1532,13 +1549,18 @@ void HyphaeGrainProcessor::renderInstruments (int n)
         view.clear();
         auto* inst = s.instance.get();
         auto* ph = getPlayHead();
+        const int outs = jmax (1, jmin (2, inst->getTotalNumOutputChannels()));
         if (! safeCall ([&] { inst->setPlayHead (ph); inst->processBlock (view, s.midi); }))
         {
             s.crashed = true;    // stop using it; the editor shows a message
             continue;
         }
         s.firstBlockOk = true;
-        const int outs = jmax (1, jmin (2, s.instance->getTotalNumOutputChannels()));
+        {
+            float pk = 0.0f;
+            for (int c = 0; c < outs; ++c) pk = jmax (pk, view.getMagnitude (c, 0, n));
+            if (pk > s.outPeak.load()) s.outPeak = pk;
+        }
         const float level = pInstLevel[si]->load();
         auto& dest = followGate ? gBuf : ungatedBuf;
         for (int c = 0; c < 2; ++c)
@@ -1555,6 +1577,16 @@ void HyphaeGrainProcessor::bioTick()
         auto& s = slots[(size_t) i];
         if (s.firstBlockOk.load() && ! s.firstBlockLogged.exchange (true)) instLog ("Slot " + String (i + 1) + ": first audio block OK");
         if (s.crashed.load() && ! s.crashLogged.exchange (true)) instLog ("CRASH while playing in slot " + String (i + 1));
+        if (bioTickCounter % 200 == 0)   // every second: log notes sent to the instrument
+        {
+            const int ns = s.notesSent.load();
+            if (ns != s.notesLogged.load())
+            {
+                s.notesLogged = ns;
+                instLog ("Slot " + String (i + 1) + ": " + String (ns) + " notes sent, last " + MidiMessage::getMidiNoteName (s.lastNote.load(), true, true, 3)
+                         + ", output peak " + String (s.outPeak.load(), 4));
+            }
+        }
     }
     if (bioResync.exchange (false))
     {

@@ -532,6 +532,7 @@ HyphaeGrainEditor::HyphaeGrainEditor (HyphaeGrainProcessor& p)
     bioInfo.setJustificationType (Justification::topLeft);
     for (Component* c : { (Component*) &bioSendCombo, (Component*) &bioPortCombo, (Component*) &bioSendAll, (Component*) bioMeter.get(), (Component*) &bioInfo })
         bioBox.addAndMakeVisible (c);
+    linkSec.add (row ("otherMute", "Mute others"));
     linkSec.addExtra (bioBox, 330);
 
     // Instruments page
@@ -678,10 +679,11 @@ void HyphaeGrainEditor::refreshInstrumentUI()
         u.editBtn.setEnabled (loaded);
         u.remove.setEnabled (loaded);
         const auto st = proc.getInstrumentStatus (s);
-        u.status.setText (st.isNotEmpty() ? st
+        const auto act = loaded ? "\n" + proc.getInstrumentActivity (s) : String();
+        u.status.setText ((st.isNotEmpty() ? st
                           : loaded ? String ("Playing the ") + (s == 0 ? "plant" : "light") + " notes on MIDI channel "
                                      + String ((int) proc.apvts.getRawParameterValue (s == 0 ? "plantCh" : "lightCh")->load()) + "."
-                                   : String ("Load any VST3 instrument (Kontakt, Retrologue, Vital...)."),
+                                   : String ("Load any VST3 instrument (Kontakt, Vital, Surge XT...).")) + act,
                           dontSendNotification);
     }
 }
@@ -874,7 +876,8 @@ void HyphaeGrainEditor::timerCallback()
         }
         if (overlay.selected != nullptr) removeButton.setVisible (overlay.selected->mapText.isNotEmpty());
     }
-    if (++portTimer >= 40) { portTimer = 0; refreshPorts(); refreshBioPorts(); if (page == 2) refreshInstrumentUI(); }
+    if (++portTimer >= 40) { portTimer = 0; refreshPorts(); refreshBioPorts(); }
+    if (page == 2 && portTimer % 10 == 0) refreshInstrumentUI();
     if (page == 1 && bioMeter != nullptr) bioMeter->repaint();
     if (chLeds != nullptr) chLeds->tick();
     {
@@ -903,6 +906,9 @@ void HyphaeGrainEditor::paint (Graphics& g)
     g.drawText ("Sound System", 152, 14, 200, 36, Justification::centredLeft);
     g.setColour (col::hypha);
     g.drawText ("Biotron", 336, 14, 120, 36, Justification::centredLeft);
+    g.setColour (col::mute);
+    g.setFont (uiFont (11.0f));
+    g.drawText ("v" JucePlugin_VersionString, 438, 26, 60, 16, Justification::centredLeft);
 
     // Gate lamp
     const float lvl = proc.gateLevel.load();

@@ -265,6 +265,34 @@ void PlantMeter::paint (Graphics& g)
 }
 
 //==============================================================================
+void ChannelLeds::tick()
+{
+    bool changed = false;
+    for (int c = 0; c < 16; ++c)
+    {
+        const uint32 v = proc.chActivity[(size_t) c].load();
+        if (v != seen[(size_t) c]) { seen[(size_t) c] = v; glow[(size_t) c] = 4; changed = true; }
+        else if (glow[(size_t) c] > 0) { --glow[(size_t) c]; changed = true; }
+    }
+    if (changed) repaint();
+}
+
+void ChannelLeds::paint (Graphics& g)
+{
+    const float w = (float) getWidth() / 16.0f, h = (float) getHeight();
+    g.setFont (uiFont (10.0f));
+    for (int c = 0; c < 16; ++c)
+    {
+        auto cell = Rectangle<float> (c * w, 0.0f, w, h).reduced (1.5f, 2.0f);
+        const bool lit = glow[(size_t) c] > 0;
+        g.setColour (lit ? col::hypha : col::bg);
+        g.fillRoundedRectangle (cell, 3.0f);
+        g.setColour (lit ? col::bg : col::mute);
+        g.drawText (String (c + 1), cell, Justification::centred);
+    }
+}
+
+//==============================================================================
 void LearnOverlay::paint (Graphics& g)
 {
     for (auto* r : rows)
@@ -489,12 +517,21 @@ HyphaeGrainEditor::HyphaeGrainEditor (HyphaeGrainProcessor& p)
     };
     bioSendAll.onClick = [this] { proc.requestBioSendAll(); };
     bioMeter = std::make_unique<PlantMeter> (proc);
+    chLeds = std::make_unique<ChannelLeds> (proc);
+    chLedsLabel.setText ("MIDI in (channel)", dontSendNotification);
+    chLedsLabel.setFont (uiFont (12.0f));
+    chLedsLabel.setColour (Label::textColourId, col::mute);
+    cc90Label.setFont (uiFont (12.0f));
+    cc90Label.setColour (Label::textColourId, col::spore);
+    bioBox.addAndMakeVisible (*chLeds);
+    bioBox.addAndMakeVisible (chLedsLabel);
+    bioBox.addAndMakeVisible (cc90Label);
     bioInfo.setFont (uiFont (12.0f));
     bioInfo.setColour (Label::textColourId, col::hypha);
     bioInfo.setJustificationType (Justification::topLeft);
     for (Component* c : { (Component*) &bioSendCombo, (Component*) &bioPortCombo, (Component*) &bioSendAll, (Component*) bioMeter.get(), (Component*) &bioInfo })
         bioBox.addAndMakeVisible (c);
-    linkSec.addExtra (bioBox, 250);
+    linkSec.addExtra (bioBox, 330);
 
     pageSynth.setClickingTogglesState (true);
     pageBio.setClickingTogglesState (true);
@@ -716,6 +753,18 @@ void HyphaeGrainEditor::timerCallback()
     }
     if (++portTimer >= 40) { portTimer = 0; refreshPorts(); refreshBioPorts(); }
     if (page == 1 && bioMeter != nullptr) bioMeter->repaint();
+    if (chLeds != nullptr) chLeds->tick();
+    {
+        const int c90 = proc.cc90Channel.load();
+        const int plantCh = (int) proc.apvts.getRawParameterValue ("plantCh")->load();
+        if (c90 < 0) cc90Label.setText ("CC90: nothing received yet", dontSendNotification);
+        else
+        {
+            String t = "CC90 arrives on ch " + String (c90 + 1) + " = " + String (proc.cc90Value.load());
+            if (c90 + 1 != plantCh) t << "  -> set Plant to " << (c90 + 1);
+            cc90Label.setText (t, dontSendNotification);
+        }
+    }
     updateStatus();
     wave.repaint();
     repaint (lampArea);
@@ -811,6 +860,10 @@ void HyphaeGrainEditor::resized()
         auto r3 = bb.removeFromTop (30);
         bioMeterLabel.setBounds (r3.removeFromLeft (104));
         bioMeter->setBounds (r3);
+        cc90Label.setBounds (bb.removeFromTop (22));
+        chLedsLabel.setBounds (bb.removeFromTop (18));
+        chLeds->setBounds (bb.removeFromTop (26));
+        bb.removeFromTop (6);
         bioSendAll.setBounds (bb.removeFromTop (34).reduced (0, 3));
         bioInfo.setBounds (bb.withTrimmedTop (6));
     }

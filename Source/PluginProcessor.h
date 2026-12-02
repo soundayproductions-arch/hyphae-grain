@@ -125,7 +125,10 @@ public:
     bool openBioPort (const juce::String& identifier);
     juce::String getBioPortId() const { return bioPortId; }
     bool isBioPortOpen() const { return bioOut != nullptr; }
-    std::atomic<float> plantIntensity { 0.0f };     // Biotron CC90 on channel 1
+    std::atomic<float> plantIntensity { 0.0f };     // Biotron CC90 on the plant channel
+    std::atomic<int> cc90Channel { -1 };            // channel (0-15) the last CC90 arrived on, any channel
+    std::atomic<int> cc90Value { 0 };
+    std::array<std::atomic<juce::uint32>, 16> chActivity {};   // message counters per MIDI channel (Cubase / standalone input)
     std::atomic<juce::uint32> lastBioSent { 0 };    // status<<16 | cc<<8 | value
     std::atomic<int> bioSentTotal { 0 };
 

@@ -86,6 +86,20 @@ namespace hg
     };
 
     //==============================================================================
+    // 16 lights, one per MIDI channel, that flash when a message arrives
+    class ChannelLeds : public juce::Component
+    {
+    public:
+        explicit ChannelLeds (HyphaeGrainProcessor& p) : proc (p) {}
+        void paint (juce::Graphics&) override;
+        void tick();
+    private:
+        HyphaeGrainProcessor& proc;
+        std::array<juce::uint32, 16> seen {};
+        std::array<int, 16> glow {};
+    };
+
+    //==============================================================================
     // Transparent layer shown in MIDI Learn mode: click a control to pick it.
     class LearnOverlay : public juce::Component
     {
@@ -155,6 +169,8 @@ private:
     juce::ComboBox bioSendCombo, bioPortCombo;
     juce::TextButton bioSendAll { "Send all to Biotron" };
     std::unique_ptr<hg::PlantMeter> bioMeter;
+    std::unique_ptr<hg::ChannelLeds> chLeds;
+    juce::Label chLedsLabel, cc90Label;
     juce::StringArray bioPortIds;
     void refreshBioPorts();
 

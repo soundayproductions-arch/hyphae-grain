@@ -774,9 +774,11 @@ void HyphaeGrainProcessor::handleMidi (int src, uint8 b0, uint8 b1, uint8 b2)
 {
     lastMidi = ((uint32) (src + 1) << 24) | ((uint32) b0 << 16) | ((uint32) b1 << 8) | (uint32) b2;
     const int type = b0 & 0xF0, ch = b0 & 0x0F;
+    if (src == 0) ++chActivity[(size_t) ch];
 
     if (type == 0xB0)
     {
+        if (b1 == 90 && src == 0) { cc90Channel = ch; cc90Value = b2; }
         if (b1 == 90 && slotFor (src, ch) == 0) plantIntensity = (float) b2 / 127.0f;   // Biotron plant sensor
         if (src == 0 && (b1 == 120 || b1 == 123))
             for (auto& v : voices) if (v.id != -1) v.active = false;

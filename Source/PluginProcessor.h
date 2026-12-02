@@ -268,6 +268,8 @@ private:
                        *pTempoSource, *pBpm, *pDlySync, *pDlyTime, *pDlyFb, *pDlyTone, *pDlySend,
                        *pRevSize, *pRevDamp, *pRevPre, *pRevSend, *pFxPulse;
     std::atomic<float>* pChNotes[2];
+    std::atomic<float>* pSensorCh[2];   // MIDI channel (1-16) the plant / light arrive on
+    int slotFor (int src, int ch) const;
     std::atomic<float>* pChTranspose[2];
     std::atomic<float>* pChLevel[2];
 

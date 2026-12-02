@@ -235,6 +235,8 @@ AudioProcessorValueTreeState::ParameterLayout HyphaeGrainProcessor::createLayout
     p.push_back (boolParam ("drone", "Drone", false));
 
     // Channels: per-plant settings for MIDI channel 1 and 2 (Cubase tracks)
+    p.push_back (std::make_unique<AudioParameterInt> (ParameterID { "plantCh", 1 }, "Plant MIDI channel", 1, 16, 1));
+    p.push_back (std::make_unique<AudioParameterInt> (ParameterID { "lightCh", 1 }, "Light MIDI channel", 1, 16, 2));
     for (int c = 1; c <= 2; ++c)
     {
         const String n (c);
@@ -307,6 +309,7 @@ HyphaeGrainProcessor::HyphaeGrainProcessor()
     {
         const String n (c + 1);
         pChNotes[c] = apvts.getRawParameterValue ("ch" + n + "Notes");
+        pSensorCh[c] = apvts.getRawParameterValue (c == 0 ? "plantCh" : "lightCh");
         pChTranspose[c] = apvts.getRawParameterValue ("ch" + n + "Transpose");
         pChLevel[c] = apvts.getRawParameterValue ("ch" + n + "Level");
     }
@@ -520,7 +523,7 @@ void HyphaeGrainProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
         bp.chLevel[c] = *pChLevel[c];
         if (*pChNotes[c] < 0.5f)   // notes switched off: release that plant's voices
             for (auto& v : voices)
-                if (v.active && v.id >= 0 && v.id / 128 == c) v.active = false;
+                if (v.active && v.id >= 0 && slotFor ((v.id / 128) / 16, (v.id / 128) % 16) == c) v.active = false;
     }
 
     SpinLock::ScopedTryLockType sampleGuard (sampleLock);
@@ -774,7 +777,7 @@ void HyphaeGrainProcessor::handleMidi (int src, uint8 b0, uint8 b1, uint8 b2)
 
     if (type == 0xB0)
     {
-        if (b1 == 90 && ch == 0) plantIntensity = (float) b2 / 127.0f;   // Biotron plant sensor
+        if (b1 == 90 && slotFor (src, ch) == 0) plantIntensity = (float) b2 / 127.0f;   // Biotron plant sensor
         if (src == 0 && (b1 == 120 || b1 == 123))
             for (auto& v : voices) if (v.id != -1) v.active = false;
         handleCC (src, ch, b1, b2);
@@ -792,7 +795,8 @@ void HyphaeGrainProcessor::handleMidi (int src, uint8 b0, uint8 b1, uint8 b2)
             return;
         }
         pushNoteEvent (src * 16 + ch + 1, b1, b2);           // visuals still get the note
-        if (src == 0 && ch < 2 && *pChNotes[ch] < 0.5f)      // channel set to CC only
+        const int slot = slotFor (src, ch);
+        if (slot >= 0 && *pChNotes[slot] < 0.5f)             // sensor set to CC only
             return;
         noteOn (id, b1, (float) b2 / 127.0f);
     }
@@ -848,6 +852,14 @@ void HyphaeGrainProcessor::noteOn (int id, int note, float vel)
     slot->active = true; slot->id = id; slot->note = note; slot->vel = vel; slot->countdown = 0.0;
 }
 
+int HyphaeGrainProcessor::slotFor (int src, int ch) const
+{
+    if (src != 0) return -1;                                   // only MIDI from Cubase / the standalone input
+    if (ch == (int) pSensorCh[0]->load() - 1) return 0;        // plant
+    if (ch == (int) pSensorCh[1]->load() - 1) return 1;        // light
+    return -1;
+}
+
 void HyphaeGrainProcessor::noteOff (int id)
 {
     for (auto& v : voices)
@@ -859,10 +871,11 @@ void HyphaeGrainProcessor::spawnForVoice (const Voice& v, int numVoices)
     int tones[6];
     int transpose = bp.transpose;
     float level = 1.0f;
-    if (v.id >= 0 && v.id / 128 < 2)   // Cubase channel 1 or 2
+    const int slot = v.id >= 0 ? slotFor ((v.id / 128) / 16, (v.id / 128) % 16) : -1;   // plant or light
+    if (slot >= 0)
     {
-        transpose += bp.chTranspose[v.id / 128];
-        level = bp.chLevel[v.id / 128];
+        transpose += bp.chTranspose[slot];
+        level = bp.chLevel[slot];
     }
     if (level <= 0.0f) return;
     const int num = music::chord (v.note + transpose, bp.key, bp.scale, bp.harmony, bp.quantize, tones);

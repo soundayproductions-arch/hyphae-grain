@@ -172,7 +172,8 @@ Las dos plantas siguen la misma Key, Scale y Harmony. Los demás canales (3–16
 
 ## 7. Página Biotron
 
-Arriba a la derecha: **Synth | Biotron**. La página Biotron sigue el diseño de dos canales del Biotron:
+Arriba a la derecha: **Synth | Biotron**. Cada sección tiene **MIDI channel**: pon el canal por el que llega cada sensor
+(mira el monitor MIDI al tocar la planta: CC 90 llega por el canal de la planta). La página Biotron sigue el diseño de dos canales del Biotron:
 **Plant = canal 1**, **Light = canal 2**. En los ajustes de Playtronica pon la salida de la planta en el canal 1 y la de la luz en el 2.
 En Cubase, la pista de instrumento recibe el Biotron con el canal en *Any*, para que lleguen los dos canales.
 

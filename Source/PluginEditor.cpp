@@ -443,6 +443,7 @@ HyphaeGrainEditor::HyphaeGrainEditor (HyphaeGrainProcessor& p)
     {
         auto& s = c == 0 ? plantSec : lightSec;
         const String n (c + 1), L (c == 0 ? "P" : "L");
+        s.add (row (c == 0 ? "plantCh" : "lightCh", "MIDI channel", col::hypha));
         s.add (row (("ch" + n + "Notes").toRawUTF8(), "Notes"));
         s.add (row (("ch" + n + "Transpose").toRawUTF8(), "Transpose", col::hypha));
         s.add (row (("ch" + n + "Level").toRawUTF8(), "Volume", col::hypha));

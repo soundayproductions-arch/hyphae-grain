@@ -125,7 +125,7 @@ private:
     hg::Section source { "Source", "INPUT" }, musical { "Musical", "KEY + HARMONY" }, grains { "Grains", "CLOUD" },
                 iso { "Isochronic", "GATE" }, tempo { "Tempo", "BPM" }, master { "Master", "FX + OUT" },
                 osc { "OSC", "VISUALS" },
-                plantSec { "Plant", "CH 1" }, lightSec { "Light", "CH 2" },
+                plantSec { "Plant", "SENSOR" }, lightSec { "Light", "SENSOR" },
                 sensorSec { "Biotron sensor", "GLOBAL" }, linkSec { "Biotron link", "SEND" };
 
     juce::TextButton loadButton { "Load audio file" };

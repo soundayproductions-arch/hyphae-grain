@@ -271,7 +271,12 @@ private:
                        *pTempoSource, *pBpm, *pDlySync, *pDlyTime, *pDlyFb, *pDlyTone, *pDlySend,
                        *pRevSize, *pRevDamp, *pRevPre, *pRevSend, *pFxPulse;
     std::atomic<float>* pChNotes[2];
-    std::atomic<float>* pSensorCh[2];   // MIDI channel (1-16) the plant / light arrive on
+    std::atomic<float>* pSensorCh[2];
+    std::atomic<float>* pBendRange = nullptr;
+    float bendAmount = 0.0f;            // -1..+1, last pitch bend from any channel (audio thread)
+public:
+    std::atomic<float> bendDisplay { 0.0f };
+private:   // MIDI channel (1-16) the plant / light arrive on
     int slotFor (int src, int ch) const;
     std::atomic<float>* pChTranspose[2];
     std::atomic<float>* pChLevel[2];

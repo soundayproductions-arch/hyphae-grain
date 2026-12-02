@@ -483,6 +483,7 @@ HyphaeGrainEditor::HyphaeGrainEditor (HyphaeGrainProcessor& p)
         s.add (row (("bio" + L + "Mute").toRawUTF8(), "Mute"));
     }
     lightSec.add (row ("bioLightBend", "Pitch bend"));
+    lightSec.add (row ("bendRange", "Bend range", col::hypha));
     lightSec.add (row ("bioLightRange", "Note range", col::spore));
 
     sensorSec.add (row ("bioFilter", "Input filter", col::spore));

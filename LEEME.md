@@ -125,6 +125,8 @@ En la sección **OSC** del plugin:
 | `/mss/isohz/norm` | float 0–1 | Frecuencia isocrónica (0–45 Hz) (`/mss/isohz` = Hz) |
 | `/mss/band` | int 0–4 | Banda: delta, theta, alfa, beta, gamma |
 | `/mss/bpm/norm` | float 0–1 | Tempo 40–200 BPM (`/mss/bpm` = BPM) |
+| `/mss/light/bend` | float 0–1 | Pitch bend de la luz (0,5 = centro) |
+| `/mss/plant/intensity` | float 0–1 | CC90 del sensor de la planta |
 | `/mss/ch1/note` | float 0–1 | Última nota de la planta en canal 1 (nota/127) |
 | `/mss/ch1/velocity` | float 0–1 | Velocidad de esa nota (0 al soltarla) |
 | `/mss/ch1/gate` | int 0/1 | Nota pulsada o no. `ch2` para la segunda planta, etc. |
@@ -196,7 +198,7 @@ En Cubase, la pista de instrumento recibe el Biotron con el canal en *Any*, para
 | Swing | 86 | global | |
 | Centre note | 85 | global | |
 | Button mute | 87 | global | |
-| Pitch bend (Light) | 27 | global | On: la luz dobla las notas de la planta |
+| Pitch bend (Light) | 27 | global | On: la luz dobla las notas de la planta (el plugin lo aplica a los grains con **Bend range**) |
 | Note range (Light) | 28 | global | Solo con Pitch bend en Off |
 
 - Solo se envía un CC cuando **mueves** el control (o lo automatizas). Al abrir un proyecto no se envía nada.

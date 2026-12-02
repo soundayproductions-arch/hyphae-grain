@@ -236,6 +236,8 @@ AudioProcessorValueTreeState::ParameterLayout HyphaeGrainProcessor::createLayout
 
     // Channels: per-plant settings for MIDI channel 1 and 2 (Cubase tracks)
     p.push_back (std::make_unique<AudioParameterInt> (ParameterID { "plantCh", 1 }, "Plant MIDI channel", 1, 16, 1));
+    p.push_back (floatParam ("bendRange", "Light bend range", 0.0f, 12.0f, 0.5f, 2.0f,
+                             [] (float v) { return "+/-" + String (v, 1) + " st"; }));
     p.push_back (std::make_unique<AudioParameterInt> (ParameterID { "lightCh", 1 }, "Light MIDI channel", 1, 16, 2));
     for (int c = 1; c <= 2; ++c)
     {
@@ -310,6 +312,7 @@ HyphaeGrainProcessor::HyphaeGrainProcessor()
         const String n (c + 1);
         pChNotes[c] = apvts.getRawParameterValue ("ch" + n + "Notes");
         pSensorCh[c] = apvts.getRawParameterValue (c == 0 ? "plantCh" : "lightCh");
+        pBendRange = apvts.getRawParameterValue ("bendRange");
         pChTranspose[c] = apvts.getRawParameterValue ("ch" + n + "Transpose");
         pChLevel[c] = apvts.getRawParameterValue ("ch" + n + "Level");
     }
@@ -776,6 +779,12 @@ void HyphaeGrainProcessor::handleMidi (int src, uint8 b0, uint8 b1, uint8 b2)
     const int type = b0 & 0xF0, ch = b0 & 0x0F;
     if (src == 0) ++chActivity[(size_t) ch];
 
+    if (type == 0xE0 && src == 0)   // pitch bend (Biotron light in pitch-bend mode): bends every new grain
+    {
+        bendAmount = jlimit (-1.0f, 1.0f, (float) (((int) b2 << 7 | (int) b1) - 8192) / 8192.0f);
+        bendDisplay = bendAmount;
+        return;
+    }
     if (type == 0xB0)
     {
         if (b1 == 90 && src == 0) { cc90Channel = ch; cc90Value = b2; }
@@ -886,7 +895,8 @@ void HyphaeGrainProcessor::spawnForVoice (const Voice& v, int numVoices)
     const float amp = norm * (0.35f + 0.65f * v.vel) * level;
     for (int t = 0; t < num; ++t)
     {
-        const double cents = (tones[t] - 60 + bp.pitch) * 100.0 + bp.detune * (rng.nextDouble() * 2.0 - 1.0);
+        const double cents = (tones[t] - 60 + bp.pitch) * 100.0 + bp.detune * (rng.nextDouble() * 2.0 - 1.0)
+                             + bendAmount * *pBendRange * 100.0;
         startGrain ((int) std::round (cents), amp);
     }
 }
@@ -1170,6 +1180,7 @@ void HyphaeGrainProcessor::hiResTimerCallback()
         send ("/bpm", (float) bpm);
         send ("/bpm/norm", (float) jlimit (0.0, 1.0, (bpm - 40.0) / 160.0));
         send ("/plant/intensity", plantIntensity.load());
+        send ("/light/bend", (bendDisplay.load() + 1.0f) * 0.5f);
     }
 
     // Parameters: send only what changed (10 Hz), everything after (re)connecting

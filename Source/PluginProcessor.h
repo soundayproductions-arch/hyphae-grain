@@ -146,6 +146,8 @@ public:
     juce::StringArray findVst3Instruments() const;   // .vst3 files in the standard folders (no scan)
     juce::AudioProcessorEditor* createInstrumentEditor (int slot);   // guarded; nullptr if it fails
     juce::String getInstrumentActivity (int slot) const;
+    void startMidiLog (double seconds);   // records incoming MIDI to the instrument log
+    bool isMidiLogging() const { return midiLogUntil.load() > juce::Time::getMillisecondCounterHiRes(); }
     static juce::File getInstrumentLogFile();
 
     static constexpr int tableSize = 2048;
@@ -240,6 +242,10 @@ private:
     std::atomic<float>* pInstLevel[2] {};
     std::atomic<float>* pInstGate = nullptr;
     std::atomic<float>* pOtherMute = nullptr;
+    std::atomic<double> midiLogUntil { 0.0 };
+    juce::AbstractFifo midiLogFifo { 4096 };
+    std::array<juce::uint32, 4096> midiLogQueue {};
+    void flushMidiLog();
     void instrumentNoteOn (int slot, int note, int vel);
     void instrumentNoteOff (int slot, int note);
     void renderInstruments (int numSamples);

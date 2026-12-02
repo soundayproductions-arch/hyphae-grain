@@ -517,6 +517,8 @@ HyphaeGrainEditor::HyphaeGrainEditor (HyphaeGrainProcessor& p)
         updateStatus();
     };
     bioSendAll.onClick = [this] { proc.requestBioSendAll(); };
+    midiLogBtn.onClick = [this] { proc.startMidiLog (10.0); };
+    bioBox.addAndMakeVisible (midiLogBtn);
     bioMeter = std::make_unique<PlantMeter> (proc);
     chLeds = std::make_unique<ChannelLeds> (proc);
     chLedsLabel.setText ("MIDI in (channel)", dontSendNotification);
@@ -879,6 +881,7 @@ void HyphaeGrainEditor::timerCallback()
     if (++portTimer >= 40) { portTimer = 0; refreshPorts(); refreshBioPorts(); }
     if (page == 2 && portTimer % 10 == 0) refreshInstrumentUI();
     if (page == 1 && bioMeter != nullptr) bioMeter->repaint();
+    midiLogBtn.setButtonText (proc.isMidiLogging() ? "Logging..." : "Log MIDI 10 s");
     if (chLeds != nullptr) chLeds->tick();
     {
         const int c90 = proc.cc90Channel.load();
@@ -1008,7 +1011,11 @@ void HyphaeGrainEditor::resized()
         chLedsLabel.setBounds (bb.removeFromTop (18));
         chLeds->setBounds (bb.removeFromTop (26));
         bb.removeFromTop (6);
-        bioSendAll.setBounds (bb.removeFromTop (34).reduced (0, 3));
+        {
+            auto rowb = bb.removeFromTop (34);
+            midiLogBtn.setBounds (rowb.removeFromRight (rowb.getWidth() * 2 / 5).reduced (2, 3));
+            bioSendAll.setBounds (rowb.reduced (0, 3));
+        }
         bioInfo.setBounds (bb.withTrimmedTop (6));
     }
 

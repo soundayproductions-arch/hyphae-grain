@@ -845,6 +845,13 @@ void HyphaeGrainProcessor::handleMidi (int src, uint8 b0, uint8 b1, uint8 b2)
     lastMidi = ((uint32) (src + 1) << 24) | ((uint32) b0 << 16) | ((uint32) b1 << 8) | (uint32) b2;
     const int type = b0 & 0xF0, ch = b0 & 0x0F;
     if (src == 0) ++chActivity[(size_t) ch];
+    if (midiLogUntil.load() > 0.0)
+    {
+        const auto scope = midiLogFifo.write (1);
+        const uint32 m = ((uint32) (src + 1) << 24) | ((uint32) b0 << 16) | ((uint32) b1 << 8) | (uint32) b2;
+        if (scope.blockSize1 > 0) midiLogQueue[(size_t) scope.startIndex1] = m;
+        else if (scope.blockSize2 > 0) midiLogQueue[(size_t) scope.startIndex2] = m;
+    }
 
     if (type == 0xE0 && src == 0)   // pitch bend (Biotron light in pitch-bend mode): bends every new grain
     {
@@ -1491,6 +1498,36 @@ void HyphaeGrainProcessor::unloadInstrument (int slot)
     }
 }
 
+void HyphaeGrainProcessor::startMidiLog (double seconds)
+{
+    instLog ("---- MIDI log start (" + String (seconds, 0) + " s). Plant ch " + String ((int) pSensorCh[0]->load())
+             + ", light ch " + String ((int) pSensorCh[1]->load()) + " ----");
+    midiLogUntil = Time::getMillisecondCounterHiRes() + seconds * 1000.0;
+}
+
+void HyphaeGrainProcessor::flushMidiLog()
+{
+    const double until = midiLogUntil.load();
+    if (until <= 0.0) return;
+    const auto scope = midiLogFifo.read (midiLogFifo.getNumReady());
+    String lines;
+    auto add = [&lines] (uint32 m)
+    {
+        const int src = (int) (m >> 24) - 1, st = (int) ((m >> 16) & 0xFF), d1 = (int) ((m >> 8) & 0xFF), d2 = (int) (m & 0xFF);
+        const int type = st & 0xF0, ch = (st & 0x0F) + 1;
+        String what = type == 0x90 ? "NoteOn  " + MidiMessage::getMidiNoteName (d1, true, true, 3) + " vel " + String (d2)
+                    : type == 0x80 ? "NoteOff " + MidiMessage::getMidiNoteName (d1, true, true, 3) + " vel " + String (d2)
+                    : type == 0xB0 ? "CC " + String (d1) + " = " + String (d2)
+                    : type == 0xE0 ? "PitchBend " + String (((d2 << 7) | d1) - 8192)
+                                   : "Status " + String::toHexString (st) + " " + String (d1) + " " + String (d2);
+        lines << "    " << (src == 0 ? "in" : "traktor") << " ch" << ch << "  " << what << "\n";
+    };
+    for (int i = 0; i < scope.blockSize1; ++i) add (midiLogQueue[(size_t) (scope.startIndex1 + i)]);
+    for (int i = 0; i < scope.blockSize2; ++i) add (midiLogQueue[(size_t) (scope.startIndex2 + i)]);
+    if (lines.isNotEmpty()) getInstrumentLogFile().appendText (lines);
+    if (Time::getMillisecondCounterHiRes() > until) { midiLogUntil = 0.0; instLog ("---- MIDI log end ----"); }
+}
+
 juce::String HyphaeGrainProcessor::getInstrumentActivity (int slot) const
 {
     auto& s = const_cast<InstrumentSlot&> (slots[(size_t) slot]);
@@ -1572,6 +1609,7 @@ void HyphaeGrainProcessor::renderInstruments (int n)
 // Biotron: send a CC only when its control changes (never on load), at most 4 per 50 ms.
 void HyphaeGrainProcessor::bioTick()
 {
+    flushMidiLog();
     for (int i = 0; i < 2; ++i)
     {
         auto& s = slots[(size_t) i];

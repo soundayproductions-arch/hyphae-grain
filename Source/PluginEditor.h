@@ -202,7 +202,7 @@ private:
     juce::Component bioBox;
     juce::Label bioSendLabel, bioPortLabel, bioMeterLabel, bioInfo;
     juce::ComboBox bioSendCombo, bioPortCombo;
-    juce::TextButton bioSendAll { "Send all to Biotron" };
+    juce::TextButton bioSendAll { "Send all to Biotron" }, midiLogBtn { "Log MIDI 10 s" };
     std::unique_ptr<hg::PlantMeter> bioMeter;
     std::unique_ptr<hg::ChannelLeds> chLeds;
     juce::Label chLedsLabel, cc90Label;

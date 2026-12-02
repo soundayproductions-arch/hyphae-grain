@@ -100,6 +100,26 @@ namespace hg
     };
 
     //==============================================================================
+    // Window that shows a hosted instrument's own editor
+    class HostedWindow : public juce::DocumentWindow
+    {
+    public:
+        HostedWindow (const juce::String& title, juce::AudioProcessorEditor* ed, std::function<void()> closed)
+            : DocumentWindow (title, juce::Colour (0xff191c15), DocumentWindow::closeButton), onClosed (std::move (closed))
+        {
+            setUsingNativeTitleBar (true);
+            setContentOwned (ed, true);
+            setResizable (ed->isResizable(), false);
+            centreWithSize (getWidth(), getHeight());
+            setAlwaysOnTop (true);
+            setVisible (true);
+        }
+        void closeButtonPressed() override { if (onClosed) onClosed(); }
+    private:
+        std::function<void()> onClosed;
+    };
+
+    //==============================================================================
     // Transparent layer shown in MIDI Learn mode: click a control to pick it.
     class LearnOverlay : public juce::Component
     {
@@ -140,7 +160,8 @@ private:
                 iso { "Isochronic", "GATE" }, tempo { "Tempo", "BPM" }, master { "Master", "FX + OUT" },
                 osc { "OSC", "VISUALS" },
                 plantSec { "Plant", "SENSOR" }, lightSec { "Light", "SENSOR" },
-                sensorSec { "Biotron sensor", "GLOBAL" }, linkSec { "Biotron link", "SEND" };
+                sensorSec { "Biotron sensor", "GLOBAL" }, linkSec { "Biotron link", "SEND" },
+                instSec1 { "Plant instrument", "VST3" }, instSec2 { "Light instrument", "VST3" }, instRouting { "Routing", "INSTRUMENTS" };
 
     juce::TextButton loadButton { "Load audio file" };
     juce::Label fileLabel;
@@ -161,7 +182,21 @@ private:
     void applyOsc();
 
     // Pages and Biotron link
-    juce::TextButton pageSynth { "Synth" }, pageBio { "Biotron" };
+    juce::TextButton pageSynth { "Synth" }, pageBio { "Biotron" }, pageInst { "Instruments" };
+    struct InstUI
+    {
+        juce::Component box;
+        juce::Label name, status;
+        juce::TextButton load { "Load VST3" }, editBtn { "Open editor" }, remove { "Remove" };
+        std::unique_ptr<hg::HostedWindow> window;
+    };
+    InstUI instUI[2];
+    juce::Label routingInfo;
+    void chooseInstrument (int slot);
+    void openInstrumentEditor (int slot);
+    void closeInstrumentWindow (int slot);
+    void refreshInstrumentUI();
+    std::unique_ptr<juce::FileChooser> instChooser;
     int page = 0;
     void showPage (int);
     juce::Component bioBox;

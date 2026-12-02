@@ -236,6 +236,9 @@ AudioProcessorValueTreeState::ParameterLayout HyphaeGrainProcessor::createLayout
 
     // Channels: per-plant settings for MIDI channel 1 and 2 (Cubase tracks)
     p.push_back (std::make_unique<AudioParameterInt> (ParameterID { "plantCh", 1 }, "Plant MIDI channel", 1, 16, 1));
+    p.push_back (floatParam ("inst1Level", "Plant instrument volume", 0.0f, 1.0f, 0.01f, 0.8f, pct0));
+    p.push_back (floatParam ("inst2Level", "Light instrument volume", 0.0f, 1.0f, 0.01f, 0.8f, pct0));
+    p.push_back (boolParam ("instGate", "Instruments follow iso gate", true));
     p.push_back (floatParam ("bendRange", "Light bend range", 0.0f, 12.0f, 0.5f, 2.0f,
                              [] (float v) { return "+/-" + String (v, 1) + " st"; }));
     p.push_back (std::make_unique<AudioParameterInt> (ParameterID { "lightCh", 1 }, "Light MIDI channel", 1, 16, 2));
@@ -313,12 +316,16 @@ HyphaeGrainProcessor::HyphaeGrainProcessor()
         pChNotes[c] = apvts.getRawParameterValue ("ch" + n + "Notes");
         pSensorCh[c] = apvts.getRawParameterValue (c == 0 ? "plantCh" : "lightCh");
         pBendRange = apvts.getRawParameterValue ("bendRange");
+        pInstLevel[c] = apvts.getRawParameterValue (c == 0 ? "inst1Level" : "inst2Level");
         pChTranspose[c] = apvts.getRawParameterValue ("ch" + n + "Transpose");
         pChLevel[c] = apvts.getRawParameterValue ("ch" + n + "Level");
     }
 
     for (int i = 0; i < numBio; ++i)
         bioParams[(size_t) i] = apvts.getParameter (bioTable[i].id);
+
+    pInstGate = apvts.getRawParameterValue ("instGate");
+    formatManager.addFormat (new VST3PluginFormat());
 
     buildWavetables();
     oscReceiver.addListener (this);
@@ -377,7 +384,9 @@ HyphaeGrainProcessor::HyphaeGrainProcessor()
 
 HyphaeGrainProcessor::~HyphaeGrainProcessor()
 {
+    *alive = false;
     stopTimer();
+    for (int s = 0; s < 2; ++s) unloadInstrument (s);
     oscReceiver.removeListener (this);
     oscReceiver.disconnect();
     oscSender.disconnect();
@@ -425,6 +434,20 @@ void HyphaeGrainProcessor::prepareToPlay (double sampleRate, int samplesPerBlock
 {
     sr = sampleRate;
     const int maxBlock = jmax (512, samplesPerBlock);
+    maxBlockSize = maxBlock;
+    ungatedBuf.setSize (2, maxBlock);
+    for (auto& s : slots)
+    {
+        const SpinLock::ScopedLockType sl (s.lock);
+        if (s.instance != nullptr)
+        {
+            s.instance->releaseResources();
+            s.instance->setRateAndBufferSizeDetails (sr, maxBlock);
+            s.instance->prepareToPlay (sr, maxBlock);
+            s.buffer.setSize (jmax (2, s.instance->getTotalNumInputChannels(), s.instance->getTotalNumOutputChannels()), maxBlock);
+        }
+        s.midi.ensureSize (4096);
+    }
     gBuf.setSize (2, maxBlock); dBuf.setSize (2, maxBlock); rBuf.setSize (2, maxBlock);
     gateBuf.assign ((size_t) maxBlock, 1.0f);
 
@@ -460,6 +483,7 @@ void HyphaeGrainProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
     if (gBuf.getNumSamples() < n)
     {
         gBuf.setSize (2, n, false, false, true); dBuf.setSize (2, n, false, false, true); rBuf.setSize (2, n, false, false, true);
+        ungatedBuf.setSize (2, n, false, false, true);
         gateBuf.resize ((size_t) n);
     }
 
@@ -496,9 +520,14 @@ void HyphaeGrainProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
     buffer.clear();
 
     // 2. MIDI from Cubase, then from the external (Traktor) port
+    for (auto& s : slots) s.midi.clear();
     for (const auto md : midi)
         if (md.numBytes >= 1 && md.data[0] < 0xF0)
+        {
+            midiPos = jlimit (0, n - 1, md.samplePosition);
             handleMidi (0, md.data[0], md.numBytes > 1 ? md.data[1] : 0, md.numBytes > 2 ? md.data[2] : 0);
+        }
+    midiPos = 0;
     midi.clear();
     if (bioSendMode.load() == 0)   // Biotron CCs leave through the plugin's MIDI output
     {
@@ -687,11 +716,17 @@ void HyphaeGrainProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
         }
     }
 
+    // 7b. Hosted instruments (into gBuf when they follow the gate, otherwise into ungatedBuf)
+    renderInstruments (n);
+
     // 8. Gate before FX (default) or after FX ("Pulse the FX tails")
     const bool fxPulse = *pFxPulse > 0.5f;
     if (! fxPulse)
         for (int c = 0; c < 2; ++c)
+        {
             FloatVectorOperations::multiply (gBuf.getWritePointer (c), gateBuf.data(), n);
+            FloatVectorOperations::add (gBuf.getWritePointer (c), ungatedBuf.getReadPointer (c), n);   // ungated instruments still get FX
+        }
 
     // 9. Ping-pong delay and reverb sends
     {
@@ -742,7 +777,10 @@ void HyphaeGrainProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&
         for (int i = 0; i < n; ++i)
             out[i] = g[i] + d[i] + 0.6f * r[i];
         if (fxPulse)
+        {
             FloatVectorOperations::multiply (out, gateBuf.data(), n);
+            FloatVectorOperations::add (out, ungatedBuf.getReadPointer (c), n);
+        }
     }
     for (int c = 2; c < buffer.getNumChannels(); ++c)
         buffer.clear (c, 0, n);
@@ -782,6 +820,7 @@ void HyphaeGrainProcessor::handleMidi (int src, uint8 b0, uint8 b1, uint8 b2)
     if (type == 0xE0 && src == 0)   // pitch bend (Biotron light in pitch-bend mode): bends every new grain
     {
         bendAmount = jlimit (-1.0f, 1.0f, (float) (((int) b2 << 7 | (int) b1) - 8192) / 8192.0f);
+        for (auto& s : slots) s.midi.addEvent (MidiMessage::pitchWheel (1, ((int) b2 << 7) | (int) b1), midiPos);
         bendDisplay = bendAmount;
         return;
     }
@@ -790,7 +829,10 @@ void HyphaeGrainProcessor::handleMidi (int src, uint8 b0, uint8 b1, uint8 b2)
         if (b1 == 90 && src == 0) { cc90Channel = ch; cc90Value = b2; }
         if (b1 == 90 && slotFor (src, ch) == 0) plantIntensity = (float) b2 / 127.0f;   // Biotron plant sensor
         if (src == 0 && (b1 == 120 || b1 == 123))
+        {
             for (auto& v : voices) if (v.id != -1) v.active = false;
+            for (int s = 0; s < 2; ++s) for (int k = 0; k < 128; ++k) instrumentNoteOff (s, k);
+        }
         handleCC (src, ch, b1, b2);
         return;
     }
@@ -807,6 +849,7 @@ void HyphaeGrainProcessor::handleMidi (int src, uint8 b0, uint8 b1, uint8 b2)
         }
         pushNoteEvent (src * 16 + ch + 1, b1, b2);           // visuals still get the note
         const int slot = slotFor (src, ch);
+        if (slot >= 0) instrumentNoteOn (slot, b1, b2);      // hosted instrument gets every sensor note
         if (slot >= 0 && *pChNotes[slot] < 0.5f)             // sensor set to CC only
             return;
         noteOn (id, b1, (float) b2 / 127.0f);
@@ -815,6 +858,8 @@ void HyphaeGrainProcessor::handleMidi (int src, uint8 b0, uint8 b1, uint8 b2)
     {
         noteOff (id);
         pushNoteEvent (src * 16 + ch + 1, b1, 0);
+        const int slot = slotFor (src, ch);
+        if (slot >= 0) instrumentNoteOff (slot, b1);
     }
 }
 
@@ -1033,6 +1078,18 @@ void HyphaeGrainProcessor::getStateInformation (MemoryBlock& dest)
     extra.setProperty ("oscInPort", oscPortIn, nullptr);
     extra.setProperty ("bioMode", bioSendMode.load(), nullptr);
     extra.setProperty ("bioPort", bioPortId, nullptr);
+    for (int s = 0; s < 2; ++s)
+    {
+        auto& sl = slots[(size_t) s];
+        if (sl.instance == nullptr) continue;
+        ValueTree it ("Instrument");
+        it.setProperty ("slot", s, nullptr);
+        if (auto dx = sl.desc.createXml()) it.setProperty ("desc", dx->toString (XmlElement::TextFormat().singleLine()), nullptr);
+        MemoryBlock mb;
+        sl.instance->getStateInformation (mb);
+        it.setProperty ("state", mb.toBase64Encoding(), nullptr);
+        extra.appendChild (it, nullptr);
+    }
     const auto& params = getParameters();
     for (int i = 0; i < (int) ccMap.size(); ++i)
     {
@@ -1077,6 +1134,28 @@ void HyphaeGrainProcessor::setStateInformation (const void* data, int size)
     if (f.existsAsFile()) loadSample (f);
     const String port = extra.getProperty ("port").toString();
     if (port.isNotEmpty()) openExternalPort (port);
+
+    // Hosted instruments: recreate on the message thread
+    for (int s = 0; s < 2; ++s)
+    {
+        ValueTree it;
+        for (const auto& c : extra) if (c.hasType ("Instrument") && (int) c.getProperty ("slot", -1) == s) it = c;
+        auto load = [this, s, it, flag = alive]
+        {
+            if (! flag->load()) return;
+            if (! it.isValid()) { unloadInstrument (s); return; }
+            PluginDescription d;
+            auto dx = parseXML (it.getProperty ("desc").toString());
+            if (dx == nullptr || ! d.loadFromXml (*dx)) return;
+            MemoryBlock mb;
+            mb.fromBase64Encoding (it.getProperty ("state").toString());
+            String err;
+            if (! loadInstrumentFrom (s, d, &mb, err))
+                slots[(size_t) s].status = "Not found: " + d.name;
+        };
+        if (MessageManager::getInstanceWithoutCreating() != nullptr && MessageManager::getInstance()->isThisTheMessageThread()) load();
+        else MessageManager::callAsync (load);
+    }
 
     setOscOut ((bool) extra.getProperty ("oscOut", false), extra.getProperty ("oscHost", "127.0.0.1").toString(), (int) extra.getProperty ("oscOutPort", 7000));
     setOscIn ((bool) extra.getProperty ("oscIn", false), (int) extra.getProperty ("oscInPort", 9000));
@@ -1229,6 +1308,138 @@ void HyphaeGrainProcessor::oscMessageReceived (const OSCMessage& m)
     p->beginChangeGesture();
     p->setValueNotifyingHost (norm);
     p->endChangeGesture();
+}
+
+//==============================================================================
+// Hosted instruments
+juce::StringArray HyphaeGrainProcessor::findVst3Instruments() const
+{
+    StringArray found;
+    std::function<void (const File&, int)> walk = [&] (const File& dir, int depth)
+    {
+        for (const auto& f : dir.findChildFiles (File::findFilesAndDirectories, false))
+        {
+            if (f.hasFileExtension ("vst3"))
+            {
+                if (! f.getFileName().containsIgnoreCase ("Mycelium Sound System"))   // never load itself
+                    found.addIfNotAlreadyThere (f.getFullPathName());
+            }
+            else if (f.isDirectory() && depth < 3)
+                walk (f, depth + 1);
+        }
+    };
+    VST3PluginFormat fmt;
+    const auto paths = fmt.getDefaultLocationsToSearch();
+    for (int i = 0; i < paths.getNumPaths(); ++i)
+        if (paths[i].isDirectory()) walk (paths[i], 0);
+    found.sortNatural();
+    return found;
+}
+
+bool HyphaeGrainProcessor::loadInstrument (int slot, const File& vst3, String& error)
+{
+    OwnedArray<PluginDescription> types;
+    for (auto* fmt : formatManager.getFormats())
+        fmt->findAllTypesForFile (types, vst3.getFullPathName());
+    if (types.isEmpty()) { error = "This file is not a VST3 plugin, or it failed to load."; return false; }
+    const PluginDescription* pick = types[0];
+    for (auto* t : types) if (t->isInstrument) { pick = t; break; }
+    return loadInstrumentFrom (slot, *pick, nullptr, error);
+}
+
+bool HyphaeGrainProcessor::loadInstrumentFrom (int slot, const PluginDescription& desc, const MemoryBlock* state, String& error)
+{
+    if (desc.name.containsIgnoreCase ("Mycelium Sound System")) { error = "The plugin cannot load itself."; return false; }
+    String err;
+    auto inst = formatManager.createPluginInstance (desc, sr, maxBlockSize, err);
+    if (inst == nullptr) { error = err.isNotEmpty() ? err : String ("The plugin could not be opened."); slots[(size_t) slot].status = error; return false; }
+
+    inst->enableAllBuses();
+    if (state != nullptr && state->getSize() > 0)
+        inst->setStateInformation (state->getData(), (int) state->getSize());
+    inst->setRateAndBufferSizeDetails (sr, maxBlockSize);
+    inst->prepareToPlay (sr, maxBlockSize);
+    const int nch = jmax (2, inst->getTotalNumInputChannels(), inst->getTotalNumOutputChannels());
+
+    std::unique_ptr<AudioPluginInstance> old;
+    auto& s = slots[(size_t) slot];
+    {
+        const SpinLock::ScopedLockType sl (s.lock);
+        old = std::move (s.instance);
+        s.instance = std::move (inst);
+        s.buffer.setSize (nch, maxBlockSize);
+        s.heldCount.fill (0);
+        s.desc = desc;
+        s.status = {};
+    }
+    if (old != nullptr) old->releaseResources();
+    return true;
+}
+
+void HyphaeGrainProcessor::unloadInstrument (int slot)
+{
+    std::unique_ptr<AudioPluginInstance> old;
+    auto& s = slots[(size_t) slot];
+    {
+        const SpinLock::ScopedLockType sl (s.lock);
+        old = std::move (s.instance);
+        s.heldCount.fill (0);
+        s.status = {};
+    }
+    if (old != nullptr) old->releaseResources();
+}
+
+juce::String HyphaeGrainProcessor::getInstrumentName (int slot) const
+{
+    const auto& s = slots[(size_t) slot];
+    return s.instance != nullptr ? s.instance->getName() : String();
+}
+
+void HyphaeGrainProcessor::instrumentNoteOn (int slot, int note, int vel)
+{
+    auto& s = slots[(size_t) slot];
+    if (s.heldCount[(size_t) note] > 0) instrumentNoteOff (slot, note);
+    int tones[6];
+    const int transpose = (int) *pTranspose + (int) *pChTranspose[slot];
+    const int num = music::chord (note + transpose, (int) *pKey, (int) *pScale, (int) *pHarmony, *pQuantize > 0.5f, tones);
+    int k = 0;
+    for (int t = 0; t < num && k < 6; ++t)
+    {
+        const int out = jlimit (0, 127, tones[t]);
+        s.midi.addEvent (MidiMessage::noteOn (1, out, (uint8) jlimit (1, 127, vel)), midiPos);
+        s.held[(size_t) note][(size_t) k++] = out;
+    }
+    s.heldCount[(size_t) note] = k;
+}
+
+void HyphaeGrainProcessor::instrumentNoteOff (int slot, int note)
+{
+    auto& s = slots[(size_t) slot];
+    for (int k = 0; k < s.heldCount[(size_t) note]; ++k)
+        s.midi.addEvent (MidiMessage::noteOff (1, s.held[(size_t) note][(size_t) k]), midiPos);
+    s.heldCount[(size_t) note] = 0;
+}
+
+void HyphaeGrainProcessor::renderInstruments (int n)
+{
+    ungatedBuf.clear (0, n);
+    const bool followGate = *pInstGate > 0.5f;
+    for (int si = 0; si < 2; ++si)
+    {
+        auto& s = slots[(size_t) si];
+        const SpinLock::ScopedTryLockType sl (s.lock);
+        if (! sl.isLocked() || s.instance == nullptr || s.buffer.getNumSamples() < n) continue;
+        const int nch = s.buffer.getNumChannels();
+        AudioBuffer<float> view (s.buffer.getArrayOfWritePointers(), nch, n);
+        view.clear();
+        s.instance->setPlayHead (getPlayHead());
+        s.instance->processBlock (view, s.midi);
+        const int outs = jmax (1, jmin (2, s.instance->getTotalNumOutputChannels()));
+        const float level = pInstLevel[si]->load();
+        auto& dest = followGate ? gBuf : ungatedBuf;
+        for (int c = 0; c < 2; ++c)
+            dest.addFrom (c, 0, view, jmin (c, outs - 1), 0, n, level);
+    }
 }
 
 //==============================================================================

@@ -132,6 +132,15 @@ public:
     std::atomic<juce::uint32> lastBioSent { 0 };    // status<<16 | cc<<8 | value
     std::atomic<int> bioSentTotal { 0 };
 
+    // Hosted VST3 instruments: slot 0 = plant, slot 1 = light (message thread)
+    bool loadInstrument (int slot, const juce::File& vst3, juce::String& error);
+    bool loadInstrumentFrom (int slot, const juce::PluginDescription&, const juce::MemoryBlock* state, juce::String& error);
+    void unloadInstrument (int slot);
+    juce::AudioPluginInstance* getInstrument (int slot) { return slots[(size_t) slot].instance.get(); }
+    juce::String getInstrumentName (int slot) const;
+    juce::String getInstrumentStatus (int slot) const { return slots[(size_t) slot].status; }
+    juce::StringArray findVst3Instruments() const;   // .vst3 files in the standard folders (no scan)
+
     static constexpr int tableSize = 2048;
     std::array<std::array<float, tableSize>, 4> wavetables;
 
@@ -200,6 +209,29 @@ private:
     std::vector<float> lastSentParam;
     // audio-thread state for pulse/beat detection
     double prevIsoPhase = 0, beatAcc = 0, prevBeatPos = 0;
+
+    // Hosted instruments
+    struct InstrumentSlot
+    {
+        std::unique_ptr<juce::AudioPluginInstance> instance;
+        juce::SpinLock lock;
+        juce::MidiBuffer midi;                              // audio thread
+        juce::AudioBuffer<float> buffer;
+        std::array<std::array<int, 6>, 128> held {};        // incoming note -> notes sent to the instrument
+        std::array<int, 128> heldCount {};
+        juce::PluginDescription desc;
+        juce::String status;
+    };
+    std::array<InstrumentSlot, 2> slots;
+    juce::AudioPluginFormatManager formatManager;
+    juce::AudioBuffer<float> ungatedBuf;
+    int maxBlockSize = 512, midiPos = 0;
+    std::shared_ptr<std::atomic<bool>> alive { std::make_shared<std::atomic<bool>> (true) };
+    std::atomic<float>* pInstLevel[2] {};
+    std::atomic<float>* pInstGate = nullptr;
+    void instrumentNoteOn (int slot, int note, int vel);
+    void instrumentNoteOff (int slot, int note);
+    void renderInstruments (int numSamples);
 
     // Biotron
     void bioTick();

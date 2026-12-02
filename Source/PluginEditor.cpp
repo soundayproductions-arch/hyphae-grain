@@ -534,14 +534,48 @@ HyphaeGrainEditor::HyphaeGrainEditor (HyphaeGrainProcessor& p)
         bioBox.addAndMakeVisible (c);
     linkSec.addExtra (bioBox, 330);
 
+    // Instruments page
+    for (int s = 0; s < 2; ++s)
+    {
+        auto& u = instUI[s];
+        u.name.setFont (uiFont (17.0f, true));
+        u.name.setColour (Label::textColourId, col::fg);
+        u.status.setFont (uiFont (12.0f));
+        u.status.setColour (Label::textColourId, col::hypha);
+        u.status.setJustificationType (Justification::topLeft);
+        u.load.onClick = [this, s] { chooseInstrument (s); };
+        u.editBtn.onClick = [this, s] { openInstrumentEditor (s); };
+        u.remove.onClick = [this, s] { closeInstrumentWindow (s); proc.unloadInstrument (s); refreshInstrumentUI(); };
+        for (Component* c : { (Component*) &u.name, (Component*) &u.load, (Component*) &u.editBtn, (Component*) &u.remove, (Component*) &u.status })
+            u.box.addAndMakeVisible (c);
+        auto& sec = s == 0 ? instSec1 : instSec2;
+        sec.add (row (s == 0 ? "inst1Level" : "inst2Level", "Volume", col::hypha));
+        sec.add (row (s == 0 ? "ch1Notes" : "ch2Notes", "Grains too"));
+        sec.add (row (s == 0 ? "ch1Transpose" : "ch2Transpose", "Transpose", col::hypha));
+        sec.addExtra (u.box, 170);
+    }
+    instRouting.add (row ("instGate", "Iso gate"));
+    routingInfo.setFont (uiFont (12.0f));
+    routingInfo.setColour (Label::textColourId, col::mute);
+    routingInfo.setJustificationType (Justification::topLeft);
+    routingInfo.setText ("Each sensor plays its instrument with the plugin's Key, Scale, Harmony and Transpose. "
+                         "The instruments go through the isochronic gate (when on), the delay and the reverb.\n\n"
+                         "\"Grains too\" keeps the grain cloud playing as well. Turn it off to hear only the instrument.\n\n"
+                         "The light's pitch bend reaches both instruments.", dontSendNotification);
+    instRouting.addExtra (routingInfo, 200);
+
     pageSynth.setClickingTogglesState (true);
     pageBio.setClickingTogglesState (true);
+    pageInst.setClickingTogglesState (true);
     pageSynth.setRadioGroupId (4711);
     pageBio.setRadioGroupId (4711);
+    pageInst.setRadioGroupId (4711);
     pageSynth.onClick = [this] { showPage (0); };
     pageBio.onClick = [this] { showPage (1); };
+    pageInst.onClick = [this] { showPage (2); };
     addAndMakeVisible (pageSynth);
     addAndMakeVisible (pageBio);
+    addAndMakeVisible (pageInst);
 
     // OSC
     for (auto* l : { &oscOutLabel, &oscToLabel, &oscInLabel })
@@ -580,7 +614,7 @@ HyphaeGrainEditor::HyphaeGrainEditor (HyphaeGrainProcessor& p)
     oscBox.addAndMakeVisible (oscStatus);
     osc.addExtra (oscBox, 136);
 
-    for (auto* s : { &source, &musical, &grains, &iso, &tempo, &master, &osc, &plantSec, &lightSec, &sensorSec, &linkSec })
+    for (auto* s : { &source, &musical, &grains, &iso, &tempo, &master, &osc, &plantSec, &lightSec, &sensorSec, &linkSec, &instSec1, &instSec2, &instRouting })
     {
         addAndMakeVisible (*s);
         for (auto& r : s->rows) allRows.push_back (r.get());
@@ -605,6 +639,8 @@ HyphaeGrainEditor::HyphaeGrainEditor (HyphaeGrainProcessor& p)
 
 HyphaeGrainEditor::~HyphaeGrainEditor()
 {
+    closeInstrumentWindow (0);
+    closeInstrumentWindow (1);
     proc.learnTarget = -1;
     setLookAndFeel (nullptr);
 }
@@ -614,14 +650,94 @@ void HyphaeGrainEditor::showPage (int p)
     page = p;
     pageSynth.setToggleState (p == 0, dontSendNotification);
     pageBio.setToggleState (p == 1, dontSendNotification);
+    pageInst.setToggleState (p == 2, dontSendNotification);
     for (auto* s : { &source, &musical, &grains, &iso, &tempo, &master, &osc })
         s->setVisible (p == 0);
     for (auto* s : { &plantSec, &lightSec, &sensorSec, &linkSec })
         s->setVisible (p == 1);
+    for (auto* s : { &instSec1, &instSec2, &instRouting })
+        s->setVisible (p == 2);
+    if (p == 2) refreshInstrumentUI();
     overlay.selected = nullptr;
     proc.learnTarget = -1;
     overlay.toFront (false);
     repaint();
+}
+
+void HyphaeGrainEditor::refreshInstrumentUI()
+{
+    for (int s = 0; s < 2; ++s)
+    {
+        auto& u = instUI[s];
+        const auto name = proc.getInstrumentName (s);
+        const bool loaded = name.isNotEmpty();
+        u.name.setText (loaded ? name : String ("No instrument"), dontSendNotification);
+        u.name.setColour (Label::textColourId, loaded ? col::fg : col::mute);
+        u.editBtn.setEnabled (loaded);
+        u.remove.setEnabled (loaded);
+        const auto st = proc.getInstrumentStatus (s);
+        u.status.setText (st.isNotEmpty() ? st
+                          : loaded ? String ("Playing the ") + (s == 0 ? "plant" : "light") + " notes on MIDI channel "
+                                     + String ((int) proc.apvts.getRawParameterValue (s == 0 ? "plantCh" : "lightCh")->load()) + "."
+                                   : String ("Load any VST3 instrument (Kontakt, Retrologue, Vital...)."),
+                          dontSendNotification);
+    }
+}
+
+void HyphaeGrainEditor::closeInstrumentWindow (int s)
+{
+    instUI[s].window.reset();
+}
+
+void HyphaeGrainEditor::openInstrumentEditor (int s)
+{
+    if (instUI[s].window != nullptr) { instUI[s].window->toFront (true); return; }
+    auto* inst = proc.getInstrument (s);
+    if (inst == nullptr) return;
+    AudioProcessorEditor* ed = inst->createEditorIfNeeded();
+    if (ed == nullptr) ed = new GenericAudioProcessorEditor (*inst);
+    Component::SafePointer<HyphaeGrainEditor> safe (this);
+    instUI[s].window = std::make_unique<HostedWindow> (inst->getName(), ed, [safe, s]
+    {
+        MessageManager::callAsync ([safe, s] { if (safe != nullptr) safe->closeInstrumentWindow (s); });
+    });
+}
+
+void HyphaeGrainEditor::chooseInstrument (int s)
+{
+    PopupMenu menu;
+    const auto files = proc.findVst3Instruments();
+    for (int i = 0; i < files.size(); ++i)
+        menu.addItem (i + 1, File (files[i]).getFileNameWithoutExtension());
+    if (files.isEmpty()) menu.addItem (-2, "No VST3 plugins found in the standard folder", false, false);
+    menu.addSeparator();
+    menu.addItem (100000, "Browse for a .vst3...");
+
+    Component::SafePointer<HyphaeGrainEditor> safe (this);
+    menu.showMenuAsync (PopupMenu::Options().withTargetComponent (&instUI[s].load), [safe, s, files] (int r)
+    {
+        if (safe == nullptr || r <= 0) return;
+        auto loadFile = [safe, s] (const File& f)
+        {
+            if (safe == nullptr || f == File()) return;
+            safe->closeInstrumentWindow (s);
+            safe->instUI[s].status.setText ("Loading " + f.getFileNameWithoutExtension() + "...", dontSendNotification);
+            String err;
+            if (! safe->proc.loadInstrument (s, f, err))
+                safe->instUI[s].status.setText ("Could not load: " + err, dontSendNotification);
+            else
+                safe->refreshInstrumentUI();
+        };
+        if (r == 100000)
+        {
+            safe->instChooser = std::make_unique<FileChooser> ("Choose a VST3 instrument", File(), "*.vst3", false);
+            safe->instChooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles
+                                              | FileBrowserComponent::canSelectDirectories,
+                                            [loadFile] (const FileChooser& fc) { loadFile (fc.getResult()); });
+        }
+        else if (r - 1 < files.size())
+            loadFile (File (files[r - 1]));
+    });
 }
 
 void HyphaeGrainEditor::refreshBioPorts()
@@ -752,7 +868,7 @@ void HyphaeGrainEditor::timerCallback()
         }
         if (overlay.selected != nullptr) removeButton.setVisible (overlay.selected->mapText.isNotEmpty());
     }
-    if (++portTimer >= 40) { portTimer = 0; refreshPorts(); refreshBioPorts(); }
+    if (++portTimer >= 40) { portTimer = 0; refreshPorts(); refreshBioPorts(); if (page == 2) refreshInstrumentUI(); }
     if (page == 1 && bioMeter != nullptr) bioMeter->repaint();
     if (chLeds != nullptr) chLeds->tick();
     {
@@ -807,7 +923,8 @@ void HyphaeGrainEditor::resized()
     header.removeFromRight (10);
     lampArea = header.removeFromRight (24);
     header.removeFromRight (10);
-    pageBio.setBounds (header.removeFromRight (84).reduced (0, 6));
+    pageInst.setBounds (header.removeFromRight (110).reduced (0, 6));
+    pageBio.setBounds (header.removeFromRight (84).reduced (2, 6));
     pageSynth.setBounds (header.removeFromRight (84).reduced (2, 6));
     statusLabel.setBounds (header.withTrimmedLeft (450));
 
@@ -850,6 +967,20 @@ void HyphaeGrainEditor::resized()
     lightSec.setBounds (c2.getX(), grains.getY(), c2.getWidth(), lightSec.preferredHeight());
     sensorSec.setBounds (c3.getX(), iso.getY(), c3.getWidth(), sensorSec.preferredHeight());
     linkSec.setBounds (c4.getX(), master.getY(), c4.getWidth(), linkSec.preferredHeight());
+    instSec1.setBounds (c1.getX(), source.getY(), c1.getWidth(), instSec1.preferredHeight());
+    instSec2.setBounds (c2.getX(), grains.getY(), c2.getWidth(), instSec2.preferredHeight());
+    instRouting.setBounds (c3.getX(), iso.getY(), c3.getWidth(), instRouting.preferredHeight());
+    for (auto& u : instUI)
+    {
+        auto ib = u.box.getLocalBounds();
+        u.name.setBounds (ib.removeFromTop (30));
+        auto br = ib.removeFromTop (34);
+        const int w3 = br.getWidth() / 3;
+        u.load.setBounds (br.removeFromLeft (w3).reduced (2, 3));
+        u.editBtn.setBounds (br.removeFromLeft (w3).reduced (2, 3));
+        u.remove.setBounds (br.reduced (2, 3));
+        u.status.setBounds (ib.withTrimmedTop (6));
+    }
     {
         auto bb = bioBox.getLocalBounds();
         auto r1 = bb.removeFromTop (30);

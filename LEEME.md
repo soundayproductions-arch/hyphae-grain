@@ -212,3 +212,20 @@ En Cubase, la pista de instrumento recibe el Biotron con el canal en *Any*, para
 - **Direct to port**: el plugin abre el puerto del Biotron. Si sale "Port busy", usa la opción de la pista MIDI.
 
 Todos los controles tienen MIDI Learn, automatización en Cubase y OSC (`/mss/param/<id>`).
+
+---
+
+## 8. Página Instruments: cargar otros VST3
+
+Arriba a la derecha: **Synth | Biotron | Instruments**. Hay un hueco para la **planta** y otro para la **luz**.
+
+- **Load VST3**: elige un instrumento de la lista (los .vst3 de `C:\Program Files\Common Files\VST3`) o **Browse…** para buscar uno.
+- **Open editor**: abre la ventana del instrumento para elegir sonidos y ajustarlo.
+- **Remove**: lo quita.
+- **Volume**: volumen del instrumento.
+- **Grains too**: si está en On, siguen sonando también los grains; en Off solo suena el instrumento.
+- **Transpose**: la transposición de ese sensor (la misma que en la página Biotron).
+- **Routing > Iso gate**: On = el instrumento pasa por el pulso isocrónico; Off = suena continuo. En los dos casos pasa por el delay y la reverb.
+
+Cada sensor toca su instrumento con la **Key, Scale, Harmony y Transpose** del plugin. El pitch bend de la luz llega a los dos instrumentos.
+El instrumento y su sonido se guardan con el proyecto de Cubase.

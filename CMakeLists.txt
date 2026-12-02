@@ -37,7 +37,9 @@ target_sources(MyceliumSoundSystem PRIVATE
 target_compile_definitions(MyceliumSoundSystem PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
-    JUCE_VST3_CAN_REPLACE_VST2=0)
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_PLUGINHOST_VST3=1
+    JUCE_PLUGINHOST_LADSPA=0)
 
 target_link_libraries(MyceliumSoundSystem
     PRIVATE

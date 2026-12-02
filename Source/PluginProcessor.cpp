@@ -9,7 +9,7 @@ namespace
     bool guardedCall (void (*fn) (void*), void* ctx)
     {
         __try { fn (ctx); return true; }
-        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+        __except (1 /* EXCEPTION_EXECUTE_HANDLER */) { return false; }
     }
 #else
     bool guardedCall (void (*fn) (void*), void* ctx) { fn (ctx); return true; }

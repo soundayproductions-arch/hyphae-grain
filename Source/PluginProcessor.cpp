@@ -3,6 +3,33 @@
 
 using namespace juce;
 
+namespace
+{
+#if JUCE_WINDOWS
+    bool guardedCall (void (*fn) (void*), void* ctx)
+    {
+        __try { fn (ctx); return true; }
+        __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    }
+#else
+    bool guardedCall (void (*fn) (void*), void* ctx) { fn (ctx); return true; }
+#endif
+
+    template <typename F>
+    bool safeCall (F&& f)
+    {
+        using FT = std::remove_reference_t<F>;
+        return guardedCall ([] (void* c) { (*static_cast<FT*> (c))(); }, (void*) &f);
+    }
+
+    void instLog (const String& line)
+    {
+        HyphaeGrainProcessor::getInstrumentLogFile()
+            .appendText (Time::getCurrentTime().toString (true, true, true, true) + "  " + line + "\n");
+    }
+}
+
+
 //==============================================================================
 // External MIDI port
 bool ExternalMidiInput::open (const String& identifier)
@@ -1086,7 +1113,7 @@ void HyphaeGrainProcessor::getStateInformation (MemoryBlock& dest)
         it.setProperty ("slot", s, nullptr);
         if (auto dx = sl.desc.createXml()) it.setProperty ("desc", dx->toString (XmlElement::TextFormat().singleLine()), nullptr);
         MemoryBlock mb;
-        sl.instance->getStateInformation (mb);
+        if (sl.crashed.load() || ! safeCall ([&] { sl.instance->getStateInformation (mb); })) continue;
         it.setProperty ("state", mb.toBase64Encoding(), nullptr);
         extra.appendChild (it, nullptr);
     }
@@ -1312,6 +1339,29 @@ void HyphaeGrainProcessor::oscMessageReceived (const OSCMessage& m)
 
 //==============================================================================
 // Hosted instruments
+// A crash inside a third-party plugin must not take the whole host down: on Windows every call into a
+// hosted instrument runs under structured exception handling, and the instrument is disabled if it faults.
+File HyphaeGrainProcessor::getInstrumentLogFile()
+{
+    return File::getSpecialLocation (File::tempDirectory).getChildFile ("MyceliumSoundSystem-instruments.log");
+}
+
+AudioProcessorEditor* HyphaeGrainProcessor::createInstrumentEditor (int slot)
+{
+    auto& s = slots[(size_t) slot];
+    if (s.instance == nullptr || s.crashed.load()) return nullptr;
+    instLog ("Opening editor of " + s.instance->getName());
+    AudioProcessorEditor* ed = nullptr;
+    if (! safeCall ([&] { ed = s.instance->createEditorIfNeeded(); }))
+    {
+        instLog ("CRASH while opening the editor");
+        s.status = s.instance->getName() + " crashed while opening its window.";
+        return nullptr;
+    }
+    instLog (ed != nullptr ? "Editor opened" : "No editor, using generic controls");
+    return ed;
+}
+
 juce::StringArray HyphaeGrainProcessor::findVst3Instruments() const
 {
     StringArray found;
@@ -1339,9 +1389,14 @@ juce::StringArray HyphaeGrainProcessor::findVst3Instruments() const
 bool HyphaeGrainProcessor::loadInstrument (int slot, const File& vst3, String& error)
 {
     OwnedArray<PluginDescription> types;
-    for (auto* fmt : formatManager.getFormats())
-        fmt->findAllTypesForFile (types, vst3.getFullPathName());
-    if (types.isEmpty()) { error = "This file is not a VST3 plugin, or it failed to load."; return false; }
+    instLog ("Reading " + vst3.getFullPathName());
+    const bool scanned = safeCall ([&]
+    {
+        for (auto* fmt : formatManager.getFormats())
+            fmt->findAllTypesForFile (types, vst3.getFullPathName());
+    });
+    if (! scanned) { error = vst3.getFileNameWithoutExtension() + " crashed while being read."; instLog ("CRASH while reading the file"); return false; }
+    if (types.isEmpty()) { error = "This file is not a VST3 plugin, or it failed to load."; instLog (error); return false; }
     const PluginDescription* pick = types[0];
     for (auto* t : types) if (t->isInstrument) { pick = t; break; }
     return loadInstrumentFrom (slot, *pick, nullptr, error);
@@ -1351,15 +1406,44 @@ bool HyphaeGrainProcessor::loadInstrumentFrom (int slot, const PluginDescription
 {
     if (desc.name.containsIgnoreCase ("Mycelium Sound System")) { error = "The plugin cannot load itself."; return false; }
     String err;
-    auto inst = formatManager.createPluginInstance (desc, sr, maxBlockSize, err);
-    if (inst == nullptr) { error = err.isNotEmpty() ? err : String ("The plugin could not be opened."); slots[(size_t) slot].status = error; return false; }
+    std::unique_ptr<AudioPluginInstance> inst;
+    instLog ("Opening " + desc.name + " (" + desc.fileOrIdentifier + ") at " + String (sr) + " Hz, block " + String (maxBlockSize));
+    if (! safeCall ([&] { inst = formatManager.createPluginInstance (desc, sr, maxBlockSize, err); }))
+    {
+        (void) inst.release();   // never touch a plugin that faulted
+        error = desc.name + " crashed while opening.";
+        instLog ("CRASH while opening");
+        slots[(size_t) slot].status = error;
+        return false;
+    }
+    if (inst == nullptr) { error = err.isNotEmpty() ? err : String ("The plugin could not be opened."); slots[(size_t) slot].status = error; instLog ("Failed: " + error); return false; }
+    instLog ("Opened. Buses in/out: " + String (inst->getBusCount (true)) + "/" + String (inst->getBusCount (false)));
 
-    inst->enableAllBuses();
-    if (state != nullptr && state->getSize() > 0)
-        inst->setStateInformation (state->getData(), (int) state->getSize());
-    inst->setRateAndBufferSizeDetails (sr, maxBlockSize);
-    inst->prepareToPlay (sr, maxBlockSize);
-    const int nch = jmax (2, inst->getTotalNumInputChannels(), inst->getTotalNumOutputChannels());
+    // Keep the plugin's own default layout (Kontakt has dozens of outputs); only make sure the main output is on.
+    int nch = 2;
+    const bool started = safeCall ([&]
+    {
+        auto layout = inst->getBusesLayout();
+        if (! layout.outputBuses.isEmpty() && layout.outputBuses.getReference (0).isDisabled())
+        {
+            layout.outputBuses.getReference (0) = AudioChannelSet::stereo();
+            inst->setBusesLayout (layout);
+        }
+        if (state != nullptr && state->getSize() > 0)
+            inst->setStateInformation (state->getData(), (int) state->getSize());
+        inst->setRateAndBufferSizeDetails (sr, maxBlockSize);
+        inst->prepareToPlay (sr, maxBlockSize);
+        nch = jmax (2, inst->getTotalNumInputChannels(), inst->getTotalNumOutputChannels());
+    });
+    if (! started)
+    {
+        (void) inst.release();
+        error = desc.name + " crashed while starting.";
+        instLog ("CRASH while starting");
+        slots[(size_t) slot].status = error;
+        return false;
+    }
+    instLog ("Started. Channels in/out: " + String (inst->getTotalNumInputChannels()) + "/" + String (inst->getTotalNumOutputChannels()));
 
     std::unique_ptr<AudioPluginInstance> old;
     auto& s = slots[(size_t) slot];
@@ -1371,8 +1455,17 @@ bool HyphaeGrainProcessor::loadInstrumentFrom (int slot, const PluginDescription
         s.heldCount.fill (0);
         s.desc = desc;
         s.status = {};
+        s.firstBlockOk = false;
+        s.firstBlockLogged = false;
+        s.crashLogged = false;
     }
-    if (old != nullptr) old->releaseResources();
+    const bool oldCrashed = s.crashed.exchange (false);
+    if (old != nullptr)
+    {
+        if (oldCrashed) (void) old.release();
+        else safeCall ([&] { old->releaseResources(); old.reset(); });
+    }
+    instLog ("Ready in slot " + String (slot + 1));
     return true;
 }
 
@@ -1386,7 +1479,12 @@ void HyphaeGrainProcessor::unloadInstrument (int slot)
         s.heldCount.fill (0);
         s.status = {};
     }
-    if (old != nullptr) old->releaseResources();
+    const bool crashed = s.crashed.exchange (false);
+    if (old != nullptr)
+    {
+        if (crashed) (void) old.release();
+        else if (! safeCall ([&] { old->releaseResources(); old.reset(); })) (void) old.release();
+    }
 }
 
 juce::String HyphaeGrainProcessor::getInstrumentName (int slot) const
@@ -1428,12 +1526,18 @@ void HyphaeGrainProcessor::renderInstruments (int n)
     {
         auto& s = slots[(size_t) si];
         const SpinLock::ScopedTryLockType sl (s.lock);
-        if (! sl.isLocked() || s.instance == nullptr || s.buffer.getNumSamples() < n) continue;
+        if (! sl.isLocked() || s.instance == nullptr || s.crashed.load() || s.buffer.getNumSamples() < n) continue;
         const int nch = s.buffer.getNumChannels();
         AudioBuffer<float> view (s.buffer.getArrayOfWritePointers(), nch, n);
         view.clear();
-        s.instance->setPlayHead (getPlayHead());
-        s.instance->processBlock (view, s.midi);
+        auto* inst = s.instance.get();
+        auto* ph = getPlayHead();
+        if (! safeCall ([&] { inst->setPlayHead (ph); inst->processBlock (view, s.midi); }))
+        {
+            s.crashed = true;    // stop using it; the editor shows a message
+            continue;
+        }
+        s.firstBlockOk = true;
         const int outs = jmax (1, jmin (2, s.instance->getTotalNumOutputChannels()));
         const float level = pInstLevel[si]->load();
         auto& dest = followGate ? gBuf : ungatedBuf;
@@ -1446,6 +1550,12 @@ void HyphaeGrainProcessor::renderInstruments (int n)
 // Biotron: send a CC only when its control changes (never on load), at most 4 per 50 ms.
 void HyphaeGrainProcessor::bioTick()
 {
+    for (int i = 0; i < 2; ++i)
+    {
+        auto& s = slots[(size_t) i];
+        if (s.firstBlockOk.load() && ! s.firstBlockLogged.exchange (true)) instLog ("Slot " + String (i + 1) + ": first audio block OK");
+        if (s.crashed.load() && ! s.crashLogged.exchange (true)) instLog ("CRASH while playing in slot " + String (i + 1));
+    }
     if (bioResync.exchange (false))
     {
         for (int i = 0; i < numBio; ++i) bioLast[(size_t) i] = bioParams[(size_t) i]->getValue();

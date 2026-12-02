@@ -561,8 +561,10 @@ HyphaeGrainEditor::HyphaeGrainEditor (HyphaeGrainProcessor& p)
     routingInfo.setText ("Each sensor plays its instrument with the plugin's Key, Scale, Harmony and Transpose. "
                          "The instruments go through the isochronic gate (when on), the delay and the reverb.\n\n"
                          "\"Grains too\" keeps the grain cloud playing as well. Turn it off to hear only the instrument.\n\n"
-                         "The light's pitch bend reaches both instruments.", dontSendNotification);
-    instRouting.addExtra (routingInfo, 200);
+                         "The light's pitch bend reaches both instruments.\n\n"
+                         "If an instrument fails, it is switched off instead of closing the plugin. Each step is written to:\n"
+                         + HyphaeGrainProcessor::getInstrumentLogFile().getFullPathName(), dontSendNotification);
+    instRouting.addExtra (routingInfo, 300);
 
     pageSynth.setClickingTogglesState (true);
     pageBio.setClickingTogglesState (true);
@@ -694,8 +696,12 @@ void HyphaeGrainEditor::openInstrumentEditor (int s)
     if (instUI[s].window != nullptr) { instUI[s].window->toFront (true); return; }
     auto* inst = proc.getInstrument (s);
     if (inst == nullptr) return;
-    AudioProcessorEditor* ed = inst->createEditorIfNeeded();
-    if (ed == nullptr) ed = new GenericAudioProcessorEditor (*inst);
+    AudioProcessorEditor* ed = proc.createInstrumentEditor (s);
+    if (ed == nullptr)
+    {
+        if (proc.getInstrumentStatus (s).isNotEmpty()) { refreshInstrumentUI(); return; }
+        ed = new GenericAudioProcessorEditor (*inst);
+    }
     Component::SafePointer<HyphaeGrainEditor> safe (this);
     instUI[s].window = std::make_unique<HostedWindow> (inst->getName(), ed, [safe, s]
     {

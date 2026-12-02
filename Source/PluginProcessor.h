@@ -138,8 +138,14 @@ public:
     void unloadInstrument (int slot);
     juce::AudioPluginInstance* getInstrument (int slot) { return slots[(size_t) slot].instance.get(); }
     juce::String getInstrumentName (int slot) const;
-    juce::String getInstrumentStatus (int slot) const { return slots[(size_t) slot].status; }
+    juce::String getInstrumentStatus (int slot) const
+    {
+        const auto& s = slots[(size_t) slot];
+        return s.crashed.load() ? juce::String ("The instrument crashed while playing and was switched off. Load it again or try another one.") : s.status;
+    }
     juce::StringArray findVst3Instruments() const;   // .vst3 files in the standard folders (no scan)
+    juce::AudioProcessorEditor* createInstrumentEditor (int slot);   // guarded; nullptr if it fails
+    static juce::File getInstrumentLogFile();
 
     static constexpr int tableSize = 2048;
     std::array<std::array<float, tableSize>, 4> wavetables;
@@ -221,6 +227,7 @@ private:
         std::array<int, 128> heldCount {};
         juce::PluginDescription desc;
         juce::String status;
+        std::atomic<bool> crashed { false }, firstBlockOk { false }, firstBlockLogged { false }, crashLogged { false };
     };
     std::array<InstrumentSlot, 2> slots;
     juce::AudioPluginFormatManager formatManager;

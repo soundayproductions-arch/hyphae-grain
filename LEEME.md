@@ -165,7 +165,7 @@ Input: Pocket Scion → Output: Mycelium Sound System, Channel 2; monitorizació
 entrada *Not Connected*). En la sección **Channels**:
 
 - **Ch 1 / Ch 2 notes**: Off = esa planta no toca notas, solo mueve parámetros con sus CC (MIDI Learn). Sus notas siguen saliendo por OSC.
-- **Ch 1 / Ch 2 transpose**: transposición propia en semitonos (−12 = una octava abajo), sumada al Transpose general.
+- **Ch 1 / Ch 2 transpose**: transposición propia de −48 a +72 semitonos (−12 = una octava abajo), sumada al Transpose general.
 - **Ch 1 / Ch 2 volume**: volumen de los grains de cada planta.
 
 Las dos plantas siguen la misma Key, Scale y Harmony. Los demás canales (3–16) suenan con los ajustes generales.

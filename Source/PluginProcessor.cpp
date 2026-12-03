@@ -275,7 +275,7 @@ AudioProcessorValueTreeState::ParameterLayout HyphaeGrainProcessor::createLayout
         const String n (c);
         const String who (c == 1 ? "Plant" : "Light");
         p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "ch" + n + "Notes", 1 }, who + " notes (ch " + n + ")", true));
-        p.push_back (std::make_unique<AudioParameterInt> (ParameterID { "ch" + n + "Transpose", 1 }, who + " transpose (ch " + n + ")", -24, 24, 0,
+        p.push_back (std::make_unique<AudioParameterInt> (ParameterID { "ch" + n + "Transpose", 1 }, who + " transpose (ch " + n + ")", -48, 72, 0,
                          AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return (v > 0 ? "+" : "") + String (v) + " st"; })));
         p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "ch" + n + "Level", 1 }, who + " volume (ch " + n + ")",
                          NormalisableRange<float> (0.0f, 1.0f, 0.01f), 1.0f,

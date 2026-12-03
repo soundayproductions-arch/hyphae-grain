@@ -1665,6 +1665,8 @@ void HyphaeGrainProcessor::sendBioCC (int i)
     const uint32 packed = ((uint32) status << 16) | ((uint32) b.cc << 8) | (uint32) value;
     lastBioSent = packed;
     ++bioSentTotal;
+    instLog ("SENT to Biotron: " + String (b.name) + "  CC" + String (b.cc) + " = " + String (value) + " on ch " + String (ch + 1)
+             + (bioSendMode.load() == 1 ? " (direct port)" : " (Cubase MIDI out)"));
 
     if (bioSendMode.load() == 1)
     {

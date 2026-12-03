@@ -201,6 +201,7 @@ En Cubase, la pista de instrumento recibe el Biotron con el canal en *Any*, para
 | Pitch bend (Light) | 27 | global | On: la luz dobla las notas de la planta (el plugin lo aplica a los grains con **Bend range**) |
 | Note range (Light) | 28 | global | Solo con Pitch bend en Off |
 
+- **Cmd = MIDI ch** (On por defecto): las órdenes de Plant van por el canal de Plant y las de Light por el de Light (los de *MIDI channel*). En Off se usan los canales fijos 1 y 2 de la documentación de Playtronica.
 - Solo se envía un CC cuando **mueves** el control (o lo automatizas). Al abrir un proyecto no se envía nada.
 - Máximo 4 CC cada 50 ms: Playtronica avisa de que el control por CC es experimental y no conviene mandar ráfagas.
 - **Send all to Biotron** envía todos los valores, poco a poco.

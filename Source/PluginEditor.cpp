@@ -535,6 +535,7 @@ HyphaeGrainEditor::HyphaeGrainEditor (HyphaeGrainProcessor& p)
     for (Component* c : { (Component*) &bioSendCombo, (Component*) &bioPortCombo, (Component*) &bioSendAll, (Component*) bioMeter.get(), (Component*) &bioInfo })
         bioBox.addAndMakeVisible (c);
     linkSec.add (row ("otherMute", "Mute others"));
+    linkSec.add (row ("cmdFollow", "Cmd = MIDI ch"));
     linkSec.addExtra (bioBox, 330);
 
     // Instruments page

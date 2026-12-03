@@ -267,6 +267,7 @@ AudioProcessorValueTreeState::ParameterLayout HyphaeGrainProcessor::createLayout
     p.push_back (floatParam ("inst2Level", "Light instrument volume", 0.0f, 1.0f, 0.01f, 0.8f, pct0));
     p.push_back (boolParam ("instGate", "Instruments follow iso gate", true));
     p.push_back (boolParam ("otherMute", "Mute other MIDI channels", true));
+    p.push_back (boolParam ("cmdFollow", "Biotron commands follow sensor channels", true));
     p.push_back (floatParam ("bendRange", "Light bend range", 0.0f, 12.0f, 0.5f, 2.0f,
                              [] (float v) { return "+/-" + String (v, 1) + " st"; }));
     p.push_back (std::make_unique<AudioParameterInt> (ParameterID { "lightCh", 1 }, "Light MIDI channel", 1, 16, 2));
@@ -354,6 +355,7 @@ HyphaeGrainProcessor::HyphaeGrainProcessor()
 
     pInstGate = apvts.getRawParameterValue ("instGate");
     pOtherMute = apvts.getRawParameterValue ("otherMute");
+    pCmdFollow = apvts.getRawParameterValue ("cmdFollow");
     formatManager.addFormat (new VST3PluginFormat());
 
     buildWavetables();
@@ -1656,7 +1658,10 @@ void HyphaeGrainProcessor::sendBioCC (int i)
     const auto& b = bioTable[i];
     const int value = b.kind == bioOnOff ? (prm->getValue() >= 0.5f ? 127 : 0)
                                          : jlimit (0, 127, roundToInt (prm->convertFrom0to1 (prm->getValue())));
-    const int status = 0xB0 | b.ch;
+    // Plant/global commands go to the plant channel, light commands to the light channel
+    // (or the fixed channels 1 and 2 from Playtronica's documentation).
+    const int ch = *pCmdFollow > 0.5f ? jlimit (0, 15, (int) pSensorCh[b.ch]->load() - 1) : b.ch;
+    const int status = 0xB0 | ch;
     const uint32 packed = ((uint32) status << 16) | ((uint32) b.cc << 8) | (uint32) value;
     lastBioSent = packed;
     ++bioSentTotal;
@@ -1664,7 +1669,7 @@ void HyphaeGrainProcessor::sendBioCC (int i)
     if (bioSendMode.load() == 1)
     {
         const ScopedLock sl (bioLock);
-        if (bioOut != nullptr) bioOut->sendMessageNow (MidiMessage::controllerEvent (b.ch + 1, b.cc, value));
+        if (bioOut != nullptr) bioOut->sendMessageNow (MidiMessage::controllerEvent (ch + 1, b.cc, value));
     }
     else
     {

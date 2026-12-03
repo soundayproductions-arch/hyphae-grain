@@ -242,6 +242,7 @@ private:
     std::atomic<float>* pInstLevel[2] {};
     std::atomic<float>* pInstGate = nullptr;
     std::atomic<float>* pOtherMute = nullptr;
+    std::atomic<float>* pCmdFollow = nullptr;
     std::atomic<double> midiLogUntil { 0.0 };
     juce::AbstractFifo midiLogFifo { 4096 };
     std::array<juce::uint32, 4096> midiLogQueue {};
